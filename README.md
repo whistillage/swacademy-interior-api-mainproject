@@ -92,7 +92,7 @@ mv interior-db.dump interior-api/data/
 cd interior-api
 cp .env.example .env
 
-# 4) 한 번에 띄우기: DB·Redis·서버·웹
+# 4) 한 번에 띄우기: DB·Redis·서버·사진 분석 워커·웹
 docker compose up --build
 ```
 
@@ -102,7 +102,7 @@ docker compose up --build
 - 팀이 같이 쓰는 키 값은 공유 시트(`.env` 목록)를 보고 각 저장소의 `.env` 에 넣는다.
 - API 키(`ANTHROPIC_API_KEY`, `TOSS_SECRET_KEY`, 카카오·구글·메일)는 git으로 주고받지 않는다. 비워 두면 그 기능만 꺼진다.
   웹의 공개 키(`NEXT_PUBLIC_TOSS_CLIENT_KEY` 등)는 `interior-web/.env.local` 에 넣고 다시 `--build`.
-- 사진 분석 워커(파이썬)는 compose 에 없다. 필요하면 interior-data README 대로 `.venv` 를 만들고 따로 켠다.
+- 사진 분석 워커(`worker`, 파이썬)도 같이 뜬다. 서버와 같은 `.env` 의 `ANTHROPIC_API_KEY`·`INTERIOR_INTERNAL_TOKEN` 을 쓰고, CLIP 가중치는 이미지에 들어 있다(첫 빌드가 더 오래 걸리고 이미지는 약 2GB). 새 사진 분석은 이 워커가 처리한다. 워커 없이 띄우려면 `docker compose up --build postgres redis api web`. `scripts/dev.sh` 의 워커와 동시에 켜면 둘이 작업을 나눠 가지니 하나만 켠다.
 - 처음부터 다시: `docker compose down -v` (DB 볼륨 삭제) 후 `docker compose up --build`.
 - 3000·8080 이 이미 쓰이면: `WEB_PORT=3001 API_PORT=8081 docker compose up --build`.
 - `./scripts/dev.sh`(로컬 개발)와 동시에 켜면 3000·8080 이 겹친다. 하나만 켠다 (`docker compose stop api web`).

@@ -1,0 +1,4 @@
+# 워커 이미지 빌드 컨텍스트(../interior-data)에서 스크립트 두 개만 보낸다 (out/·PDF 등이 컨텍스트로 올라가지 않게)
+*
+!scripts/room_worker.py
+!scripts/pilot_vision.py

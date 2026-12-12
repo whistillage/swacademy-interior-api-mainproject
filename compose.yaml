@@ -1,4 +1,4 @@
-# 한 번에 띄우기: docker compose up --build  →  웹 http://localhost:3000, API http://localhost:8080
+# 한 번에 띄우기: docker compose up --build  →  웹 http://localhost:3000, API http://localhost:8080 (+ 사진 분석 워커)
 #   DB·Redis만 (서버는 IDE·bootRun 으로): docker compose up -d postgres redis   (scripts/dev.sh 가 이렇게 쓴다)
 #
 # 폴더 구조: interior-api, interior-data, interior-web 이 같은 상위 폴더에 있다고 본다.
@@ -65,6 +65,22 @@ services:
       interval: 5s
       retries: 60
       start_period: 3m                  # 처음 켤 때 카탈로그 적재·임베딩 읽기
+
+  worker:                               # 공간 사진 분석 (interior-data/scripts/room_worker.py). 꺼 두면 새 사진 분석이 끝나지 않는다
+    build:
+      context: ../interior-data
+      dockerfile: ../interior-api/Dockerfile.worker
+    env_file:
+      - path: .env                      # ANTHROPIC_API_KEY, INTERIOR_INTERNAL_TOKEN (서버와 같은 값)
+        required: false
+    volumes:
+      - ./data/photos:/data/photos      # 서버의 INTERIOR_PHOTO_DIR 과 같은 폴더
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
 
   web:
     build:

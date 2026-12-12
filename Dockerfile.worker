@@ -1,0 +1,15 @@
+# 사진 분석 워커 이미지 (interior-data/scripts/room_worker.py). compose.yaml 의 worker 서비스가 쓴다
+# 빌드 컨텍스트는 ../interior-data (필요한 스크립트 두 개만 복사: Dockerfile.worker.dockerignore 참고)
+FROM python:3.12-slim
+WORKDIR /app
+
+# CPU 전용 torch (CUDA 판은 수 GB). torchvision 도 같은 CPU 판이어야 open_clip 이 불러진다
+RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir redis anthropic python-dotenv numpy pillow requests open_clip_torch
+
+# CLIP 가중치를 이미지에 미리 받아 둔다 (처음 켤 때 기다리지 않게, 상품 임베딩과 같은 모델)
+RUN python -c "import open_clip; open_clip.create_model_and_transforms('ViT-B-16', pretrained='laion2b_s34b_b88k')"
+
+COPY scripts/room_worker.py scripts/pilot_vision.py scripts/
+ENV PYTHONPATH=/app/scripts
+CMD ["python", "-u", "scripts/room_worker.py", "--redis-host", "redis", "--redis-port", "6379", "--api", "http://api:8080", "--photo-dir", "/data/photos"]
