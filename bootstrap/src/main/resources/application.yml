@@ -40,14 +40,12 @@ interior:
     dir: ${INTERIOR_EMBEDDING_DIR:}
     dim: 512
   spike:
-    # 팀원이 SPiKE 에서 내보낸 export 폴더들, 쉼표로 구분 (다이닝 v3, 방 꾸미기 v1). 비우면 회원 취향 없이 추천
-    # 로그인한 회원이 저장한 상품의 벡터 평균 · 후보 벡터로, 규칙 점수 상위 30개 안의 순서만 다듬는다 (PersonalRanking)
-    dirs: ${INTERIOR_SPIKE_DIRS:}
-    # 예전 이름 (폴더 하나). 넣어 두었으면 dirs 앞에 붙는다
-    dir: ${INTERIOR_SPIKE_DIR:}
-    # 텍스트 투영 벡터 폴더들 (manifest score "cosine", 쉼표로 구분). 학습 벡터가 없는 새 상품의 기준 상품 어울림에만 쓴다
-    # 상품 사진 + 태그로 쓴 프로필 글(3회)을 project_text.py 로 투영해 평균 낸 벡터
-    text-dirs: ${INTERIOR_SPIKE_TEXT_DIRS:}
+    # SPiKE 추천 서버 (mySPiKE-serving 의 MCP over HTTP). 주소나 키가 비면 회원 취향 없이 추천
+    # 로그인한 회원이 저장한 상품의 취향 점수로 규칙 점수 상위 30개 안의 순서만 다듬고 (PersonalRanking),
+    # 다이닝 기준 상품 어울림(코사인), 리뷰어로 체험하기(모델 점수 순서, 비슷한 리뷰어)도 이 서버에서 받는다
+    mcp-url: ${SPIKE_MCP_URL:}
+    # SPiKE 쪽에서 받은 interior 사이트 키 (spk_interior_…). 로그에 남기지 않는다
+    key: ${SPIKE_KEY:}
   assistant:
     # 쇼핑 도우미 (Claude 도구 사용). 키가 없으면 도우미가 꺼진 채로 뜬다. 키는 .env 의 ANTHROPIC_API_KEY
     api-key: ${ANTHROPIC_API_KEY:}
@@ -67,7 +65,7 @@ interior:
     file: ${INTERIOR_DEMO_ACCOUNTS_FILE:}
   reviewers:
     # 리뷰어로 체험하기: interior-data/out/backend/reviewers 폴더 (scripts/export_reviewers.py 결과). 비우면 끔
-    # 사용자 벡터는 interior.spike.dirs 의 user_emb.f32 를 쓴다
+    # 리뷰어의 추천과 비슷한 리뷰어는 SPiKE 추천 서버(interior.spike)에서 받는다
     dir: ${INTERIOR_REVIEWERS_DIR:}
   scoring:
     # 비워 두면 코드 기본값 (CompatibilityWeights). 바꾸면 version 도 새 이름으로 주는 게 좋다

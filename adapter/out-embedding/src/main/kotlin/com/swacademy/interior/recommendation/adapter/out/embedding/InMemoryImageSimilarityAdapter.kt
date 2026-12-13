@@ -60,13 +60,6 @@ class EmbeddingStore(
 
     fun rowOf(id: ProductId): Int? = rowById[id]
 
-    private val idByRow: Array<ProductId?> by lazy {
-        arrayOfNulls<ProductId>(rowById.size).also { arr -> rowById.forEach { (id, row) -> arr[row] = id } }
-    }
-
-    /** row 번째 행의 상품 ID (모든 상품을 훑을 때) */
-    fun idAt(row: Int): ProductId = idByRow[row] ?: error("없는 행입니다: $row")
-
     fun dot(a: Int, b: Int): Double {
         var sum = 0.0
         val offA = a * dim
@@ -74,28 +67,6 @@ class EmbeddingStore(
         for (i in 0 until dim) sum += vectors[offA + i] * vectors[offB + i]
         return sum
     }
-
-    /** a, b 행의 코사인 (정규화하지 않은 벡터도 길이를 나눠 계산). 길이가 0이면 0 */
-    fun cosine(a: Int, b: Int): Double {
-        val na = kotlin.math.sqrt(dot(a, a))
-        val nb = kotlin.math.sqrt(dot(b, b))
-        return if (na == 0.0 || nb == 0.0) 0.0 else dot(a, b) / (na * nb)
-    }
-
-    /** 여러 행의 평균 벡터 (회원이 저장한 상품 벡터들의 평균 = 회원 벡터) */
-    fun meanOf(rows: List<Int>): FloatArray {
-        require(rows.isNotEmpty()) { "평균낼 행이 없습니다" }
-        val mean = FloatArray(dim)
-        for (row in rows) {
-            val off = row * dim
-            for (i in 0 until dim) mean[i] += vectors[off + i]
-        }
-        for (i in 0 until dim) mean[i] /= rows.size.toFloat()
-        return mean
-    }
-
-    /** row 번째 벡터 복사본 */
-    fun vectorAt(row: Int): FloatArray = vectors.copyOfRange(row * dim, row * dim + dim)
 
     /** 밖에서 온 벡터와 row번째 상품 벡터의 내적 */
     fun dotWith(vector: FloatArray, row: Int): Double {
@@ -107,13 +78,7 @@ class EmbeddingStore(
 
     companion object {
         /** 이미지 임베딩 (export_backend.py 결과, 이미 정규화됨) */
-        fun load(dir: Path, dim: Int): EmbeddingStore = load(dir, dim, "image_emb.f32", "image_emb_ids.txt")
-
-        /**
-         * @param normalize true면 행마다 길이를 1로 맞춰 내적이 곧 코사인이 되게 한다
-         *  (학습 모델 벡터는 정규화하지 않은 원래 값으로 받는다)
-         */
-        fun load(dir: Path, dim: Int, vectorsFile: String, idsFile: String, normalize: Boolean = false): EmbeddingStore {
+        fun load(dir: Path, dim: Int, vectorsFile: String = "image_emb.f32", idsFile: String = "image_emb_ids.txt"): EmbeddingStore {
             val ids = Files.readAllLines(dir.resolve(idsFile)).filter { it.isNotBlank() }
             val vectors = FileChannel.open(dir.resolve(vectorsFile), StandardOpenOption.READ).use { ch ->
                 val buffer = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size()).order(ByteOrder.LITTLE_ENDIAN)
@@ -122,18 +87,7 @@ class EmbeddingStore(
             require(vectors.size == ids.size * dim) {
                 "임베딩 크기가 맞지 않습니다: 벡터 ${vectors.size}개 값, ID ${ids.size}개 × $dim"
             }
-            if (normalize) normalizeRows(vectors, dim)
             return EmbeddingStore(vectors, dim, ids.withIndex().associate { (i, id) -> ProductId(id) to i })
-        }
-
-        private fun normalizeRows(v: FloatArray, dim: Int) {
-            for (row in 0 until v.size / dim) {
-                val off = row * dim
-                var sq = 0.0
-                for (i in 0 until dim) sq += v[off + i] * v[off + i]
-                val norm = kotlin.math.sqrt(sq).toFloat()
-                if (norm > 0f) for (i in 0 until dim) v[off + i] /= norm
-            }
         }
     }
 }

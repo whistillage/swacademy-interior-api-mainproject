@@ -51,7 +51,12 @@ services:
       INTERIOR_EMBEDDING_DIR: /data/interior-data/backend
       INTERIOR_REVIEWERS_DIR: /data/interior-data/backend/reviewers
       INTERIOR_DEMO_ACCOUNTS_FILE: /data/interior-data/backend/demo_accounts.csv
-      INTERIOR_SPIKE_DIRS: /data/interior-data/spike/interior_dining_v3,/data/interior-data/spike/interior_room_v4b_mu3_photo
+      # 회원 취향 (SPiKE): 이 컴퓨터의 SPiKE 추천 서버 (mySPiKE-serving mcp_server.py, 9301). 키는 .env 나 셸의 SPIKE_KEY
+      # 서버가 꺼져 있거나 키가 없으면 취향 없이 추천한다
+      SPIKE_MCP_URL: ${SPIKE_MCP_URL:-http://host.docker.internal:9301/mcp}
+      SPIKE_KEY: ${SPIKE_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # 컨테이너에서 이 컴퓨터(WSL)의 SPiKE 서버에 닿게
     volumes:
       - ../interior-data/out:/data/interior-data:ro
       - ./data/photos:/data/photos
