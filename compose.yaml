@@ -55,6 +55,8 @@ services:
       # 서버가 꺼져 있거나 키가 없으면 취향 없이 추천한다
       SPIKE_MCP_URL: ${SPIKE_MCP_URL:-http://host.docker.internal:9301/mcp}
       SPIKE_KEY: ${SPIKE_KEY:-}
+      # 쇼핑 도우미의 ask_spike: 같은 컴퓨터의 SPiKE 추천 에이전트 (mySPiKE-serving a2a_server.py, 9302). 같은 키를 쓴다
+      SPIKE_AGENT_URL: ${SPIKE_AGENT_URL:-http://host.docker.internal:9302/}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # 컨테이너에서 이 컴퓨터(WSL)의 SPiKE 서버에 닿게
     volumes:

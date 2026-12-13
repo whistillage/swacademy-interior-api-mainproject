@@ -58,6 +58,10 @@ class ReviewerAccountService(
         }
     }
 
+    @Transactional(readOnly = true)
+    override fun reviewerOf(memberId: String): ReviewerKey? =
+        accounts.findByMemberId(memberId)?.reviewer?.takeIf(::exists)
+
     private fun exists(reviewer: ReviewerKey): Boolean =
         directory.isEnabled() && directory.summary(reviewer.model, reviewer.reviewerId) != null
 }

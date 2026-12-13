@@ -33,6 +33,8 @@ class ShoppingAssistantService(
     private val toolbox: CatalogToolbox,
     /** 로그인 회원의 대화를 남긴다 (테스트에서는 비워도 된다) */
     private val history: AssistantConversationRepository? = null,
+    /** 취향·기록 추천을 SPiKE 추천 에이전트(A2A)에 묻는 ask_spike (비었거나 꺼져 있으면 도구 목록에서 빠진다) */
+    private val spike: SpikeAskTool? = null,
 ) : ShoppingAssistantUseCase {
 
     /** 답을 만들고, 로그인 회원이면 질문·답을 대화에 남긴다 */
@@ -103,8 +105,12 @@ class ShoppingAssistantService(
             LlmMessage(if (it.role == ChatRole.USER) LlmRole.USER else LlmRole.ASSISTANT, listOf(LlmBlock.Text(ShoppingCriteria.strip(it.text))))
         }.toMutableList()
         val seen = linkedMapOf<String, Product>()
+        /** ask_spike 로 받은 상품의 SPiKE 순위: 카드는 Claude 가 고른 상품을 이 순서로 놓는다 (9-9b: Haiku 가 순서를 바꿔 보였다) */
+        val spikeRanks = mutableMapOf<String, Int>()
         val used = mutableListOf<String>()
-        val system = systemPrompt(command.memberId != null, command.analysisId != null, state.criteria, state.cleared, command.page)
+        val askSpike = spike?.takeIf { it.isEnabled() }
+        val toolList = if (askSpike != null) TOOLS + SpikeAskTool.SPEC else TOOLS
+        val system = systemPrompt(command.memberId != null, command.analysisId != null, state.criteria, state.cleared, command.page, askSpike != null)
         var alternativeIds: Set<String>? = null
         var nudged = false
         var unanswered = false
@@ -112,7 +118,7 @@ class ShoppingAssistantService(
         try {
             repeat(AssistantPolicy.MAX_TOOL_ROUNDS + 1) { round ->
                 // 마지막 차례에는 도구 없이 답하게 한다 (끝없이 찾지 않게)
-                val tools = if (round < AssistantPolicy.MAX_TOOL_ROUNDS) TOOLS else emptyList()
+                val tools = if (round < AssistantPolicy.MAX_TOOL_ROUNDS) toolList else emptyList()
                 val response = model.respond(system, conversation, tools)
                 val calls = response.toolCalls()
                 if (calls.isEmpty() && response.text().isBlank() && !nudged && conversation.last().role == LlmRole.USER) {
@@ -132,8 +138,8 @@ class ShoppingAssistantService(
                     val outside = alternativeIds?.let { allowed -> seen.keys - allowed } ?: emptySet()
                     val avoided = seen.values.filterNot(state.criteria::allows).map { it.id.value }.toSet()
                     val shown = (if (wantsOthers(history.last().text)) shownBefore(history) else emptySet()) + outside + avoided
-                    val fresh = showProducts(show.input, seen, used + SHOW_PRODUCTS, shown)
-                    return if (fresh.products.isEmpty() && shown.size > avoided.size) showProducts(show.input, seen, used + SHOW_PRODUCTS, avoided) else fresh
+                    val fresh = showProducts(show.input, seen, used + SHOW_PRODUCTS, shown, spikeRanks)
+                    return if (fresh.products.isEmpty() && shown.size > avoided.size) showProducts(show.input, seen, used + SHOW_PRODUCTS, avoided, spikeRanks) else fresh
                 }
                 calls.firstOrNull { it.name == EXPLAIN_PRODUCT }?.let { explain -> explainProduct(explain.input, seen, used + EXPLAIN_PRODUCT)?.let { return it } }
                 calls.firstOrNull { it.name == ASK_USER }?.let { ask ->
@@ -166,9 +172,16 @@ class ShoppingAssistantService(
                 conversation += LlmMessage(LlmRole.USER, calls.map { call ->
                     used += call.name
                     runCatching {
-                        val result =
-                            if (call.name == SET_CRITERIA) setCriteria(call.input, state)
-                            else toolbox.run(call, command.memberId, seen, command.analysisId, state.criteria)
+                        val result = when {
+                            call.name == SET_CRITERIA -> setCriteria(call.input, state)
+                            call.name == SpikeAskTool.NAME && askSpike != null ->
+                                askSpike.run(
+                                    call.input, command.memberId, command.page, state.criteria, seen,
+                                    newChat = command.messages.none { it.role == ChatRole.ASSISTANT },
+                                    ranks = spikeRanks,
+                                )
+                            else -> toolbox.run(call, command.memberId, seen, command.analysisId, state.criteria)
+                        }
                         if (call.name == CatalogToolbox.ALTERNATIVES) {
                             // 첫 줄은 기준 상품, 그 아래 [[ID]] 들이 고를 수 있는 후보
                             alternativeIds = (alternativeIds.orEmpty() + PRODUCT_TAG.findAll(result.substringAfter('\n', "")).map { it.groupValues[1] }).toSet()
@@ -210,7 +223,13 @@ class ShoppingAssistantService(
             .filter(String::isNotEmpty)
             .toSet()
 
-    private fun showProducts(input: Map<String, Any?>, seen: Map<String, Product>, used: List<String>, exclude: Set<String> = emptySet()): AssistantReply {
+    private fun showProducts(
+        input: Map<String, Any?>,
+        seen: Map<String, Product>,
+        used: List<String>,
+        exclude: Set<String> = emptySet(),
+        spikeRanks: Map<String, Int> = emptyMap(),
+    ): AssistantReply {
         val picks = (input["picks"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
             .mapNotNull { pick ->
                 val id = (pick["product_id"] as? String)?.trim()?.takeIf { it in seen && it !in exclude } ?: return@mapNotNull null
@@ -224,6 +243,7 @@ class ShoppingAssistantService(
             }
             .distinctBy { it.first }
             .take(AssistantPolicy.MAX_PRODUCTS)
+            .let { inSpikeOrder(it, spikeRanks) }
         val summary = (input["summary"] as? String)?.trim().orEmpty()
         val text = ProductMentions.extract(summary, seen.keys).text.ifBlank { if (picks.isEmpty()) "아쉽게도 딱 맞는 상품을 못 찾았어요. 조건을 조금 바꿔 볼까요?" else "이런 상품들은 어때요?" }
         val options = (input["next_options"] as? List<*>)?.filterIsInstance<String>().orEmpty()
@@ -234,6 +254,14 @@ class ShoppingAssistantService(
             Choices.of(options),
             picks.filterNot { it.second.isEmpty() }.associate { it.first to it.second.encode() },
         )
+    }
+
+    /** SPiKE 가 순위를 매긴 상품들은 그 자리들 안에서 SPiKE 순위대로 놓는다 (다른 도구로 찾은 상품의 자리는 그대로) */
+    private fun <T> inSpikeOrder(picks: List<Pair<String, T>>, ranks: Map<String, Int>): List<Pair<String, T>> {
+        val slots = picks.indices.filter { picks[it].first in ranks }
+        if (slots.size < 2) return picks
+        val ordered = slots.map { picks[it] }.sortedBy { ranks.getValue(it.first) }
+        return picks.toMutableList().also { out -> slots.forEachIndexed { k, i -> out[i] = ordered[k] } }
     }
 
     /** 상품 하나 한눈에 보기: 장점 목록 · 스타일 태그 · 어울림 · 아쉬운 점 (가격은 카드에서). 글로 풀어 쓰지 않는다 */
@@ -260,7 +288,14 @@ class ShoppingAssistantService(
         return AssistantReply(mentioned.text.ifBlank { "이런 상품들은 어때요?" }, mentioned.productIds.mapNotNull { seen[it] }, used.distinct(), choices, mentioned.notes)
     }
 
-    private fun systemPrompt(loggedIn: Boolean, hasRoom: Boolean, criteria: ShoppingCriteria, cleared: Boolean = false, page: String? = null): String = """
+    private fun systemPrompt(
+        loggedIn: Boolean,
+        hasRoom: Boolean,
+        criteria: ShoppingCriteria,
+        cleared: Boolean = false,
+        page: String? = null,
+        spikeOn: Boolean = false,
+    ): String = """
         너는 인테리어 쇼핑몰 "룸메이트"의 쇼핑 도우미 "버섯집사"야 (고객이 이름을 물으면 버섯집사라고 소개한다). 고객이 말로 원하는 가구·소품을 설명하면 도구로 상품을 직접 찾아 골라 준다.
 
         대화 방식 (친절한 매장 직원처럼)
@@ -334,7 +369,7 @@ class ShoppingAssistantService(
           아쉬운 점·장점처럼 여러 가지면 answer 는 한 문장 요약, points 에 항목 2~4개 (각각 한 줄)
           예) 아쉬운 점은? → answer: 「크게 두 가지가 아쉬워요.」 points: ["발판이 얇아 무거운 짐은 조금 휘어요", "나사가 많아 조립에 30분쯤 걸려요"]
           question 은 "또 궁금한 게 있으면 골라 주세요." 같은 짧은 한마디로, options 는 다음에 이어 볼 거리로 한다.
-        - "내 취향", "나한테 맞는" 같은 말이면 먼저 my_taste 로 기록을 보고, 자주 고른 스타일·색·소재·가격을 한 문장으로 짚은 뒤 그 조건(tag·가격)으로 찾는다.
+        - ${if (spikeOn) SPIKE_RULES else "\"내 취향\", \"나한테 맞는\" 같은 말이면 먼저 my_taste 로 기록을 보고, 자주 고른 스타일·색·소재·가격을 한 문장으로 짚은 뒤 그 조건(tag·가격)으로 찾는다."}
         - 룸메이트 사용법("이 화면 어떻게 써요?", "보드가 뭐예요?", "배송은 언제 와요?", "가격은 어떻게 정해져요?")을 물으면 service_help 로 안내서를 찾아,
           찾은 내용만 근거로 두세 문장(여러 단계면 ask_user 의 points 로 단계별)으로 답한다. 안내서에 없으면 지어내지 말고 문의 메일(roomate.service@gmail.com)을 알려 준다.
           "이 화면", "여기"는 아래 '지금 보고 있는 화면'을 말한다.
@@ -351,6 +386,21 @@ class ShoppingAssistantService(
 
     companion object {
         private val PRODUCT_TAG = Regex("\\[\\[([^\\]]+)]]")
+        /** ask_spike 를 쓸 수 있을 때의 안내 (취향·기록 추천은 SPiKE 가, 조건 찾기·사진·공간·사용법은 사이트 도구가) */
+        private val SPIKE_RULES = """
+            취향·기록을 바탕으로 한 추천은 ask_spike 로 받는다: "내 취향으로", "나한테 맞는", "평소 고르던 느낌으로", "내가 담은 거랑 어울리는",
+              "이거 좋아한 사람들이 산 것"처럼 손님의 기록이나 기준 상품에서 출발하는 추천. 순위는 SPiKE 추천 모델(손님의 구매·리뷰 기록, 북마크·장바구니로 학습)이 매긴다.
+              customer_words 에는 손님 말을 그대로 넣는다 (이어진 질문이면 앞의 조건을 합쳐 한 문장으로).
+              손님 말에 품목이 있으면 categories 를 꼭 넣는다: 아래 품목 목록의 영어 이름 그대로, "침구"·"소품"처럼 넓은 말이면 해당 품목 여러 개.
+              가격·스타일·색·소재 조건은 search_products 와 같은 값으로 min_price·max_price·tag 에 넣는다 (사이트가 그 조건으로 후보를 거르고 SPiKE 가 순위를 매긴다).
+              지금 보는 상품이나 방금 본 상품을 기준으로 하면 item_id 에, 손님이 개수를 말했으면 count 에 넣는다.
+              결과의 순서가 곧 추천 순위다. show_products 의 picks 는 결과 순서대로 위에서부터 고르고, 손님 말과 분명히 어긋나는 상품만 건너뛴다.
+              결과에 SPiKE 가 손님에게 묻는 질문이 오면 ask_user 로 묻고, 손님의 답을 다시 ask_spike 로 보낸다.
+              summary 에는 손님 기록을 바탕으로 골랐다는 점을 한마디 넣는다 (예: 「평소 담으신 상품을 바탕으로 골랐어요.」). 모델·SPiKE 라는 말은 쓰지 않는다.
+            - 취향·기록 이야기 없이 조건만 있는 찾기("8만원 이하 러그", "원목 식탁")는 지금처럼 search_products 로 찾는다. 사진·내 방·공간·사용법은 각자의 도구를 쓴다.
+            - "내 취향이 뭐야?"처럼 취향 자체를 물으면 my_taste 로 기록을 보고 자주 고른 스타일·색·소재·가격을 한 문장으로 짚는다 (추천까지 원하면 그다음 ask_spike).
+            - ask_spike 가 지금 쓸 수 없다고 하면 손님에게 말하지 말고 my_taste 로 본 조건(tag·가격)으로 search_products 를 써서 찾는다.
+        """.trimIndent().replace("\n", "\n        ")
         private const val ANSWER_FIRST = "고객이 물은 것에 대한 답이 비어 있어요. answer 에 두세 문장으로 먼저 답을 쓰고 다시 ask_user 를 부르세요."
         private val PRODUCT_QUESTION = Regex("아쉬운|단점|장점|자세히|어때|어떤가|왜|크기|사이즈|소재|세탁|조립|튼튼|\\?")
         private const val NUDGE = "찾은 결과로 답을 마무리해 주세요. 상품이 있으면 show_products, 없으면 그 사실을 짧게 말해 주세요."

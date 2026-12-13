@@ -155,6 +155,8 @@ class SpikeMcpAdapter(
  * (spk_interior_…, .env 의 SPIKE_KEY) 이고 로그에 남기지 않는다
  * @param mcpUrl 예: http://host.docker.internal:9301/mcp (docker 안에서), http://127.0.0.1:9301/mcp (로컬)
  * @param downFor 서버에 닿지 않은 뒤 다시 부르지 않고 취향 없이 추천하는 시간
+ * @param agentUrl SPiKE 추천 에이전트 (A2A, a2a_server.py). 예: http://host.docker.internal:9302/ (docker 안에서). 비우면 도우미가 ask_spike 를 쓰지 않는다
+ * @param agentTimeout 에이전트 응답을 기다리는 시간 (에이전트는 한 메시지에 30초를 넘기면 스스로 실패한다: 안내서 3.5)
  */
 @ConfigurationProperties(prefix = "interior.spike")
 data class SpikeProperties(
@@ -163,11 +165,15 @@ data class SpikeProperties(
     val connectTimeout: Duration = Duration.ofSeconds(2),
     val readTimeout: Duration = Duration.ofSeconds(5),
     val downFor: Duration = Duration.ofSeconds(30),
+    val agentUrl: String = "",
+    val agentTimeout: Duration = Duration.ofSeconds(35),
 ) {
     fun isConfigured(): Boolean = mcpUrl.isNotBlank() && key.isNotBlank()
 
+    fun isAgentConfigured(): Boolean = agentUrl.isNotBlank() && key.isNotBlank()
+
     override fun toString(): String =
-        "SpikeProperties(mcpUrl=$mcpUrl, key=${if (key.isBlank()) "없음" else "있음"}, readTimeout=$readTimeout, downFor=$downFor)"
+        "SpikeProperties(mcpUrl=$mcpUrl, agentUrl=${agentUrl.ifBlank { "없음" }}, key=${if (key.isBlank()) "없음" else "있음"}, readTimeout=$readTimeout, downFor=$downFor)"
 }
 
 @Configuration

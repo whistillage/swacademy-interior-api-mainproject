@@ -21,4 +21,7 @@ interface ReviewerAccountUseCase {
      * 학습 데이터는 "산 상품에 남긴 리뷰"라 시연 회원에게는 이것이 곧 구매 기록이다. 연결이 없으면 빈 목록
      */
     fun reviewsOf(memberId: String): List<ReviewedProduct>
+
+    /** 회원에 연결된 리뷰어 (모델 + 학습 데이터의 사용자 ID). 연결이 없거나 데이터에서 빠졌으면 null */
+    fun reviewerOf(memberId: String): ReviewerKey? = null
 }

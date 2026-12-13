@@ -31,7 +31,7 @@ data class AssistantProperties(
     val apiKey: String = "",
     /** 조직 키가 작업 공간 지정을 요구하면 (.env 의 ANTHROPIC_WORKSPACE_ID, interior-data 스크립트와 같은 방식) */
     val workspaceId: String = "",
-    val model: String = "claude-sonnet-5-5",
+    val model: String = "claude-haiku-5-5",
     val maxTokens: Int = 1_024,
     val baseUrl: String = "https://api.anthropic.com",
     val timeout: Duration = Duration.ofSeconds(60),

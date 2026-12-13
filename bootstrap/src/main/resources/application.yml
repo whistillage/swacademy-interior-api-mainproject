@@ -46,11 +46,14 @@ interior:
     mcp-url: ${SPIKE_MCP_URL:}
     # SPiKE 쪽에서 받은 interior 사이트 키 (spk_interior_…). 로그에 남기지 않는다
     key: ${SPIKE_KEY:}
+    # SPiKE 추천 에이전트 (A2A, a2a_server.py). 쇼핑 도우미가 취향·기록 추천을 ask_spike 로 묻는다. 비우면 ask_spike 를 쓰지 않는다
+    agent-url: ${SPIKE_AGENT_URL:}
   assistant:
     # 쇼핑 도우미 (Claude 도구 사용). 키가 없으면 도우미가 꺼진 채로 뜬다. 키는 .env 의 ANTHROPIC_API_KEY
     api-key: ${ANTHROPIC_API_KEY:}
     workspace-id: ${ANTHROPIC_WORKSPACE_ID:}
-    model: ${INTERIOR_ASSISTANT_MODEL:claude-sonnet-5-5}
+    # 9-9b: Sonnet 5.5 → Haiku 5.5 (SPiKE 에이전트·다른 사이트 도우미와 같은 모델). 바꾸려면 INTERIOR_ASSISTANT_MODEL
+    model: ${INTERIOR_ASSISTANT_MODEL:claude-haiku-5-5}
     # 기준 세우기 + 상품 3~4개 이유까지 한 번에 쓰면 1024 로는 잘릴 수 있다
     max-tokens: 2048
   demo-fulfillment:
