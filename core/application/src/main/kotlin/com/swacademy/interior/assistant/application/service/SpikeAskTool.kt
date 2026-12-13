@@ -129,7 +129,7 @@ class SpikeAskTool(
                 else -> return UNAVAILABLE
             }
         }
-        return "SPiKE 추천 에이전트와 주고받다가 끝내지 못했어요. search_products 로 찾아 주세요."
+        return "SPiKE 추천 에이전트와 주고받다가 끝내지 못했어요. search_products 로 대신 찾아 주세요. $TELL_FALLBACK"
     }
 
     /** 새 작업의 참고 데이터: 도메인, 개수, 기준 (그 도메인의 것만) */
@@ -279,7 +279,10 @@ class SpikeAskTool(
             "viewing_item" to "기준 상품",
             "similar" to "기준 상품과 비슷한 상품",
         )
-        const val UNAVAILABLE = "SPiKE 추천을 지금 받을 수 없어요. 손님에게 따로 말하지 말고 search_products(sort recommended)·my_taste 로 찾아 보여 주세요."
+        /** 대신 고를 때는 손님에게 한 줄로 알린다 (9-10-4: 평소의 맞춤 추천으로 오해하지 않게) */
+        const val TELL_FALLBACK = "그때는 답의 첫 문장에서 \"지금은 맞춤 추천을 쓸 수 없어서, 담아 두신 상품과 인기 순으로 골랐어요\"처럼 " +
+            "대신 골랐다는 것과 그 기준을 한 줄로 알려 주세요."
+        const val UNAVAILABLE = "SPiKE 추천을 지금 받을 수 없어요. search_products(sort recommended)·my_taste 로 대신 찾아 보여 주세요. " + TELL_FALLBACK
 
         fun domainOf(product: Product): String = if (product.scope in DINING_SCOPES) DINING else ROOM
 
