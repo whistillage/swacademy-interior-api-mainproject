@@ -96,7 +96,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-- 다 뜨면 **http://localhost:3000** (API는 :8080). 첫 빌드는 몇 분 걸린다.
+- 다 뜨면 **http://localhost:8101** (API는 :8102). 첫 빌드는 몇 분 걸린다.
 - DB 볼륨을 처음 만들 때 `data/interior-db.dump` 를 자동으로 복원한다 (`scripts/db-init`). 덤프가 없으면 빈 DB로 뜨고 Flyway가 스키마만 만든다.
 - 데이터 폴더는 컨테이너 안 고정 경로로 연결되므로 `.env` 의 `INTERIOR_*_DIR` 경로는 compose 에서는 쓰이지 않는다.
 - 팀이 같이 쓰는 키 값은 공유 시트(`.env` 목록)를 보고 각 저장소의 `.env` 에 넣는다.
@@ -104,8 +104,8 @@ docker compose up --build
   웹의 공개 키(`NEXT_PUBLIC_TOSS_CLIENT_KEY` 등)는 `interior-web/.env.local` 에 넣고 다시 `--build`.
 - 사진 분석 워커(`worker`, 파이썬)도 같이 뜬다. 서버와 같은 `.env` 의 `ANTHROPIC_API_KEY`·`INTERIOR_INTERNAL_TOKEN` 을 쓰고, CLIP 가중치는 이미지에 들어 있다(첫 빌드가 더 오래 걸리고 이미지는 약 2GB). 새 사진 분석은 이 워커가 처리한다. 워커 없이 띄우려면 `docker compose up --build postgres redis api web`. `scripts/dev.sh` 의 워커와 동시에 켜면 둘이 작업을 나눠 가지니 하나만 켠다.
 - 처음부터 다시: `docker compose down -v` (DB 볼륨 삭제) 후 `docker compose up --build`.
-- 3000·8080 이 이미 쓰이면: `WEB_PORT=3001 API_PORT=8081 docker compose up --build`.
-- `./scripts/dev.sh`(로컬 개발)와 동시에 켜면 3000·8080 이 겹친다. 하나만 켠다 (`docker compose stop api web`).
+- 8101·8102 가 이미 쓰이면: `WEB_PORT=8111 API_PORT=8112 docker compose up --build`.
+- `./scripts/dev.sh`(로컬 개발: 서버 :8080, 웹 :3000)와는 포트가 겹치지 않지만 DB·Redis 를 같이 쓰고 워커가 작업을 나눠 가지니 하나만 켠다 (`docker compose stop api worker web`).
 - 덤프 만들기 (데이터를 주는 쪽): `docker compose exec -T postgres pg_dump -U interior -d interior -Fc > interior-db.dump`
 
 ### 개발 준비 (서버·웹을 로컬로 띄워 코드를 고칠 때)
@@ -135,7 +135,7 @@ DB·Redis 컨테이너는 `docker compose stop`으로 따로 끈다.
 ### 따로 띄우기
 
 ```bash
-docker compose up -d postgres redis   # PostgreSQL :5433, Redis :6380 (서버·웹 컨테이너는 빼고)
+docker compose up -d postgres redis   # PostgreSQL :8103, Redis :8104 (서버·웹 컨테이너는 빼고)
 set -a; . ./.env; set +a
 ./gradlew :bootstrap:bootRun
 ```

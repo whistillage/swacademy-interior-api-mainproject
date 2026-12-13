@@ -1,4 +1,4 @@
-# 한 번에 띄우기: docker compose up --build  →  웹 http://localhost:3000, API http://localhost:8080 (+ 사진 분석 워커)
+# 한 번에 띄우기: docker compose up --build  →  웹 http://localhost:8101, API http://localhost:8102 (+ 사진 분석 워커)
 #   DB·Redis만 (서버는 IDE·bootRun 으로): docker compose up -d postgres redis   (scripts/dev.sh 가 이렇게 쓴다)
 #
 # 폴더 구조: interior-api, interior-data, interior-web 이 같은 상위 폴더에 있다고 본다.
@@ -7,7 +7,8 @@
 #   ./data/photos                  업로드 사진                              → api 컨테이너 /data/photos
 #   ./data/interior-db.dump        있으면 DB 볼륨을 처음 만들 때 자동 복원
 # 비밀번호·API 키는 같은 폴더의 .env (커밋하지 않음). 필수는 POSTGRES_PASSWORD 하나.
-# 다른 프로젝트 컨테이너와 포트가 겹치지 않게 DB 5433, Redis 6380. 서버·웹 포트는 API_PORT, WEB_PORT 로 바꿀 수 있다.
+# 바깥 포트는 다른 사이트(시연에서 같이 켜는 supplement 82xx, wine 83xx, comics 84xx)와 겹치지 않게 81xx:
+#   웹 8101, API 8102, DB 8103, Redis 8104 (컨테이너 안 포트는 그대로). 서버·웹 포트는 API_PORT, WEB_PORT 로 바꿀 수 있다.
 services:
   postgres:
     image: pgvector/pgvector:pg16      # 나중에 이미지 벡터 검색(pgvector)으로 옮길 수 있게
@@ -16,7 +17,7 @@ services:
       POSTGRES_USER: interior
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 설정하세요}
     ports:
-      - "5433:5432"
+      - "8103:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./scripts/db-init:/docker-entrypoint-initdb.d:ro
@@ -31,12 +32,12 @@ services:
   redis:                                # 공간 사진 분석 작업 큐 (Redis Streams), 로그인 세션
     image: redis:7
     ports:
-      - "6380:6379"
+      - "8104:6379"
 
   api:
     build: .
     ports:
-      - "${API_PORT:-8080}:8080"
+      - "${API_PORT:-8102}:8080"
     env_file:
       - path: .env                      # API 키 등 (아래 environment 가 같은 이름을 덮어쓴다)
         required: false
@@ -95,7 +96,7 @@ services:
       args:
         API_ORIGIN: http://api:8080     # 웹 서버가 /api 요청을 넘길 곳 (컨테이너 사이 주소)
     ports:
-      - "${WEB_PORT:-3000}:3000"
+      - "${WEB_PORT:-8101}:3000"
     depends_on:
       api:
         condition: service_healthy

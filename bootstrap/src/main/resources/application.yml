@@ -12,7 +12,7 @@ spring:
       max-file-size: 10MB
       max-request-size: 21MB  # 공간 사진 + 분위기 사진
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5433/interior}
+    url: ${DB_URL:jdbc:postgresql://localhost:8103/interior}
     username: ${DB_USERNAME:interior}
     password: ${DB_PASSWORD}  # 값은 .env 또는 환경 변수로만 넣는다 (저장소에 커밋 금지)
   jpa:
@@ -29,7 +29,7 @@ spring:
   data:
     redis:
       host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6380}
+      port: ${REDIS_PORT:8104}
 
 interior:
   seed:
