@@ -4,6 +4,7 @@
 # 폴더 구조: interior-api, interior-data, interior-web 이 같은 상위 폴더에 있다고 본다.
 # 데이터 (git 에 없음, README '팀원 셋업'):
 #   ../interior-data/out           상품 CSV·임베딩·리뷰어·데모 계정·취향 모델 → api 컨테이너 /data/interior-data
+#                                  (다른 곳에 받았으면 환경 변수 INTERIOR_DATA_OUT 에 그 out 폴더 경로)
 #   ./data/photos                  업로드 사진                              → api 컨테이너 /data/photos
 #   ./data/interior-db.dump        있으면 DB 볼륨을 처음 만들 때 자동 복원
 # 비밀번호·API 키는 같은 폴더의 .env (커밋하지 않음). 필수는 POSTGRES_PASSWORD 하나.
@@ -61,7 +62,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"   # 컨테이너에서 이 컴퓨터(WSL)의 SPiKE 서버에 닿게
     volumes:
-      - ../interior-data/out:/data/interior-data:ro
+      - ${INTERIOR_DATA_OUT:-../interior-data/out}:/data/interior-data:ro   # 데이터 폴더가 다른 곳이면 INTERIOR_DATA_OUT
       - ./data/photos:/data/photos
     depends_on:
       postgres:
