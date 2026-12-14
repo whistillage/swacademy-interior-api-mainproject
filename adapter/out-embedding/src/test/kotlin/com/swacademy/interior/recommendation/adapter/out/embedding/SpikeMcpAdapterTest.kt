@@ -31,6 +31,9 @@ class SpikeMcpAdapterTest {
     private var session = "s1"
     private var status = 200
 
+    /** 있으면 tools/call 에 JSON-RPC 답 대신 이 본문을 그대로 돌려준다 (모양이 틀린 답) */
+    private var raw: String? = null
+
     /** 도구 이름·인자 → structuredContent, 또는 거절 이유 (String) */
     private var tools: (String, Map<String, Any?>) -> Any = { _, _ -> emptyMap<String, Any>() }
 
@@ -48,6 +51,7 @@ class SpikeMcpAdapterTest {
                 }
                 body["method"] == "notifications/initialized" -> 202 to ""
                 ex.requestHeaders.getFirst("mcp-session-id") != session -> 404 to """{"error": "Session not found"}"""
+                raw != null -> 200 to raw!!
                 else -> {
                     @Suppress("UNCHECKED_CAST")
                     val params = body["params"] as Map<String, Any?>
@@ -197,6 +201,12 @@ class SpikeMcpAdapterTest {
         status = 200
         now = now.plusSeconds(31)
         assertThat(scoresOf(a.userScores(ReviewerModel.DINING, "R1", ids("A")))).isEqualTo(mapOf("A" to 1.0))
+    }
+
+    @Test
+    fun `JSON 이 아닌 답은 닿지 않은 것으로 보고 예외 없이 빈 점수`() {
+        raw = "<html>proxy error</html>"
+        assertThat(adapter().pairScores(ProductId("A"), ids("B"))).isSameAs(TasteScores.NONE)
     }
 
     @Test

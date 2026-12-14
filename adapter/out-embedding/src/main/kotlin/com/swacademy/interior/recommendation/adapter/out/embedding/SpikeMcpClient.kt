@@ -5,6 +5,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.kotlinModule
@@ -94,7 +95,12 @@ class SpikeMcpClient(
 
     private fun post(body: Map<String, Any?>, sessionId: String): JsonNode {
         val text = send(body, sessionId).body ?: throw SpikeUnavailableException("빈 응답")
-        return json.readTree(text)
+        return try {
+            json.readTree(text)
+        } catch (e: JacksonException) {
+            // JSON 이 아닌 답 (중간 프록시의 HTML 등): 닿지 않은 것으로 본다 (어댑터가 취향 없이 추천)
+            throw SpikeUnavailableException("SPiKE 서버의 답이 JSON 이 아닙니다", e)
+        }
     }
 
     private fun send(body: Map<String, Any?>, sessionId: String?) = try {

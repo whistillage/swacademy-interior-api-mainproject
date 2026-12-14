@@ -9,6 +9,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.web.client.HttpStatusCodeException
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.kotlinModule
@@ -67,7 +68,12 @@ class SpikeAgentClient(
         } catch (e: RestClientException) {
             throw RecommendationAgentException("SPiKE 추천 에이전트에 닿지 않습니다 (${e.javaClass.simpleName})", e)
         } ?: throw RecommendationAgentException("SPiKE 추천 에이전트의 빈 응답")
-        return parse(json.readTree(text))
+        return try {
+            parse(json.readTree(text))
+        } catch (e: JacksonException) {
+            // JSON 이 아닌 답, 데이터 조각이 객체가 아닌 답: 닿지 않은 것으로 본다 (도우미가 추천 없이 답한다)
+            throw RecommendationAgentException("SPiKE 추천 에이전트의 답을 읽을 수 없습니다 (${e.javaClass.simpleName})", e)
+        }
     }
 
     private fun parse(root: JsonNode): AgentAnswer {

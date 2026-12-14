@@ -23,6 +23,9 @@ class SpikeAgentAdapterTest {
     private val headers = mutableListOf<Map<String, String?>>()
     private var status = 200
 
+    /** 있으면 JSON-RPC 답 대신 이 본문을 그대로 돌려준다 (모양이 틀린 답) */
+    private var raw: String? = null
+
     /** 받은 메시지 → 돌려줄 result (또는 error) */
     private var reply: (Map<String, Any?>) -> Map<String, Any?> = { emptyMap() }
 
@@ -34,7 +37,7 @@ class SpikeAgentAdapterTest {
             bodies += body
             @Suppress("UNCHECKED_CAST")
             val message = (body["params"] as Map<String, Any?>)["message"] as Map<String, Any?>
-            val out = if (status == 200) json.writeValueAsString(mapOf("jsonrpc" to "2.0", "id" to body["id"]) + reply(message)) else ""
+            val out = raw ?: if (status == 200) json.writeValueAsString(mapOf("jsonrpc" to "2.0", "id" to body["id"]) + reply(message)) else ""
             val bytes = out.toByteArray()
             ex.responseHeaders.add("Content-Type", "application/json")
             ex.sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
@@ -126,6 +129,16 @@ class SpikeAgentAdapterTest {
             .isInstanceOf(RecommendationAgentException::class.java).hasMessageContaining("401").hasMessageNotContaining("spk_interior_test")
 
         assertThatThrownBy { adapter("http://127.0.0.1:1/").send(AgentMessage("추천")) }.isInstanceOf(RecommendationAgentException::class.java)
+    }
+
+    @Test
+    fun `JSON 이 아닌 답과 데이터 조각이 객체가 아닌 답은 닿지 않은 것과 같은 예외로`() {
+        raw = "<html>proxy error</html>"
+        assertThatThrownBy { adapter().send(AgentMessage("추천")) }.isInstanceOf(RecommendationAgentException::class.java)
+
+        raw = null
+        reply = { task("TASK_STATE_COMPLETED", listOf(mapOf("text" to "답"), mapOf("data" to listOf(1, 2))), artifact = true) }
+        assertThatThrownBy { adapter().send(AgentMessage("추천")) }.isInstanceOf(RecommendationAgentException::class.java)
     }
 
     @Test
