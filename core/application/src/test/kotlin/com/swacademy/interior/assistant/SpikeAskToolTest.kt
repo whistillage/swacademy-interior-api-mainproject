@@ -301,6 +301,41 @@ class SpikeAskToolTest {
     }
 
     @Test
+    fun `SPiKE 의 이유는 그 상품 카드의 한 줄 이유와 맨 위 요약이 되고, Claude 에게도 이유를 보여 준다`() {
+        val answer = AgentAnswer(
+            AgentState.COMPLETED, "추천이에요",
+            mapOf(
+                "kind" to "list", "basis" to "user_items", "reason_summary" to "담아 두신 「P1」 중심으로 골랐어요",
+                "items" to listOf(
+                    mapOf("rank" to 1.0, "item_id" to "P2", "reason" to "담아 두신 「P1」처럼 세라믹 소재의 상품이에요. 상품 정보에 따르면 흰색 세라믹 접시예요"),
+                    mapOf("rank" to 2.0, "item_id" to "P4", "reason" to null),
+                ),
+            ),
+            "ctx1", "task1",
+        )
+        val model = ScriptedModel(
+            LlmResponse(listOf(LlmBlock.ToolCall("t1", "ask_spike", mapOf("customer_words" to "내가 담은 거랑 어울리는 그릇")))),
+            LlmResponse(listOf(LlmBlock.ToolCall("t2", "show_products", mapOf(
+                "summary" to "평소 기록을 바탕으로 골랐어요.",
+                "picks" to listOf(
+                    mapOf("product_id" to "P2", "reason" to "취향"),
+                    mapOf("product_id" to "P4", "reason" to "깔끔한 접시"),
+                ),
+                "next_options" to listOf("더 저렴한 것"),
+            )))),
+        )
+        liked = listOf(plates[0])
+        val reply = ShoppingAssistantService(model, toolbox, null, tool(ScriptedAgent(answer)))
+            .chat(AssistantCommand(listOf(ChatMessage(ChatRole.USER, "내가 담은 거랑 어울리는 그릇")), memberId = "m1"))
+
+        assertThat(model.results.first()).contains("이유: 담아 두신 「P1」처럼 세라믹 소재의 상품이에요").contains("목록의 이유 요약: 담아 두신 「P1」 중심으로")
+        assertThat(model.systems.first()).contains("결과의 이유 안에서만 말하고")
+        assertThat(reply.text).isEqualTo("담아 두신 「P1」 중심으로 골랐어요")                  // Claude 의 요약 대신
+        assertThat(reply.notes["P2"]).startsWith("담아 두신 「P1」처럼 세라믹 소재의 상품이에요. 상품 정보에 따르면 흰색 세라믹 접시예요")
+        assertThat(reply.notes["P4"]).startsWith("깔끔한 접시")                              // SPiKE 이유가 없는 상품은 Claude 의 것
+    }
+
+    @Test
     fun `에이전트가 꺼졌거나 닿지 않거나 실패하면 쓸 수 없다고 하고, 추천 없는 답은 글만 전한다`() {
         val off = ScriptedAgent(enabled = false)
         assertThat(tool(off).isEnabled()).isFalse()

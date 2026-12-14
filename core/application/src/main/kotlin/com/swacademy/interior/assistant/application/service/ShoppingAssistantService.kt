@@ -107,6 +107,8 @@ class ShoppingAssistantService(
         val seen = linkedMapOf<String, Product>()
         /** ask_spike 로 받은 상품의 SPiKE 순위: 카드는 Claude 가 고른 상품을 이 순서로 놓는다 (9-9b: Haiku 가 순서를 바꿔 보였다) */
         val spikeRanks = mutableMapOf<String, Int>()
+        /** ask_spike 로 받은 상품의 SPiKE 추천 이유와 목록 요약: 카드의 이유와 맨 위 요약이 된다 (SPiKE 단계 B) */
+        val spikeReasons = SpikeReasons()
         val used = mutableListOf<String>()
         val askSpike = spike?.takeIf { it.isEnabled() }
         val toolList = if (askSpike != null) TOOLS + SpikeAskTool.SPEC else TOOLS
@@ -138,8 +140,9 @@ class ShoppingAssistantService(
                     val outside = alternativeIds?.let { allowed -> seen.keys - allowed } ?: emptySet()
                     val avoided = seen.values.filterNot(state.criteria::allows).map { it.id.value }.toSet()
                     val shown = (if (wantsOthers(history.last().text)) shownBefore(history) else emptySet()) + outside + avoided
-                    val fresh = showProducts(show.input, seen, used + SHOW_PRODUCTS, shown, spikeRanks)
-                    return if (fresh.products.isEmpty() && shown.size > avoided.size) showProducts(show.input, seen, used + SHOW_PRODUCTS, avoided, spikeRanks) else fresh
+                    val keep = !state.criteria.isEmpty()
+                    val fresh = showProducts(show.input, seen, used + SHOW_PRODUCTS, shown, spikeRanks, spikeReasons, keep)
+                    return if (fresh.products.isEmpty() && shown.size > avoided.size) showProducts(show.input, seen, used + SHOW_PRODUCTS, avoided, spikeRanks, spikeReasons, keep) else fresh
                 }
                 calls.firstOrNull { it.name == EXPLAIN_PRODUCT }?.let { explain -> explainProduct(explain.input, seen, used + EXPLAIN_PRODUCT)?.let { return it } }
                 calls.firstOrNull { it.name == ASK_USER }?.let { ask ->
@@ -179,6 +182,7 @@ class ShoppingAssistantService(
                                     call.input, command.memberId, command.page, state.criteria, seen,
                                     newChat = command.messages.none { it.role == ChatRole.ASSISTANT },
                                     ranks = spikeRanks,
+                                    reasons = spikeReasons,
                                 )
                             else -> toolbox.run(call, command.memberId, seen, command.analysisId, state.criteria)
                         }
@@ -229,12 +233,16 @@ class ShoppingAssistantService(
         used: List<String>,
         exclude: Set<String> = emptySet(),
         spikeRanks: Map<String, Int> = emptyMap(),
+        /** SPiKE 의 이유: 그 상품 카드의 한 줄 이유는 Claude 가 쓴 것 대신 이것, 맨 위 요약도 SPiKE 의 요약 */
+        spikeReasons: SpikeReasons? = null,
+        /** 상황 기준이 걸려 있으면 SPiKE 요약 뒤에 Claude 의 요약(그 기준을 말한다)도 둔다 */
+        keepClaudeSummary: Boolean = false,
     ): AssistantReply {
         val picks = (input["picks"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
             .mapNotNull { pick ->
                 val id = (pick["product_id"] as? String)?.trim()?.takeIf { it in seen && it !in exclude } ?: return@mapNotNull null
                 val note = PickNote(
-                    reason = (pick["reason"] as? String).orEmpty(),
+                    reason = spikeReasons?.byId?.get(id) ?: (pick["reason"] as? String).orEmpty(),
                     pros = (pick["pros"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
                     con = pick["con"] as? String,
                     rankWhy = pick["rank_why"] as? String,
@@ -245,7 +253,10 @@ class ShoppingAssistantService(
             .take(AssistantPolicy.MAX_PRODUCTS)
             .let { inSpikeOrder(it, spikeRanks) }
         val summary = (input["summary"] as? String)?.trim().orEmpty()
-        val text = ProductMentions.extract(summary, seen.keys).text.ifBlank { if (picks.isEmpty()) "아쉽게도 딱 맞는 상품을 못 찾았어요. 조건을 조금 바꿔 볼까요?" else "이런 상품들은 어때요?" }
+        val claude = ProductMentions.extract(summary, seen.keys).text
+        val spikeSummary = spikeReasons?.summary?.takeIf { picks.any { it.first in spikeReasons.byId } }
+        val joined = spikeSummary?.let { listOf(it, claude.takeIf { keepClaudeSummary }.orEmpty()).filter(String::isNotBlank).joinToString(" ") } ?: claude
+        val text = joined.ifBlank { if (picks.isEmpty()) "아쉽게도 딱 맞는 상품을 못 찾았어요. 조건을 조금 바꿔 볼까요?" else "이런 상품들은 어때요?" }
         val options = (input["next_options"] as? List<*>)?.filterIsInstance<String>().orEmpty()
         return AssistantReply(
             text,
@@ -396,7 +407,9 @@ class ShoppingAssistantService(
               지금 보는 상품이나 방금 본 상품을 기준으로 하면 item_id 에, 손님이 개수를 말했으면 count 에 넣는다.
               결과의 순서가 곧 추천 순위다. show_products 의 picks 는 결과 순서대로 위에서부터 고르고, 손님 말과 분명히 어긋나는 상품만 건너뛴다.
               결과에 SPiKE 가 손님에게 묻는 질문이 오면 ask_user 로 묻고, 손님의 답을 다시 ask_spike 로 보낸다.
-              summary 에는 손님 기록을 바탕으로 골랐다는 점을 한마디 넣는다 (예: 「평소 담으신 상품을 바탕으로 골랐어요.」). 모델·SPiKE 라는 말은 쓰지 않는다.
+              ask_spike 로 받은 상품을 show_products 로 보이면 카드의 한 줄 이유와 맨 위 요약은 서버가 결과의 이유(SPiKE 가 고른 근거)로 붙인다.
+              그래서 그 picks 의 reason 은 짧게만 쓰고 (보이지 않는다), summary 는 상황 기준이 걸려 있을 때 그 기준만 한마디, 아니면 「평소 기록을 바탕으로 골랐어요.」처럼 짧게.
+              장점·아쉬운 점이나 답 글에서 추천 까닭을 말할 때는 결과의 이유 안에서만 말하고, 이유에 없는 까닭을 지어내지 않는다. 모델·SPiKE 라는 말은 쓰지 않는다.
             - 취향·기록 이야기 없이 조건만 있는 찾기("8만원 이하 러그", "원목 식탁")는 지금처럼 search_products 로 찾는다. 사진·내 방·공간·사용법은 각자의 도구를 쓴다.
             - "내 취향이 뭐야?"처럼 취향 자체를 물으면 my_taste 로 기록을 보고 자주 고른 스타일·색·소재·가격을 한 문장으로 짚는다 (추천까지 원하면 그다음 ask_spike).
             - ask_spike 가 지금 쓸 수 없다고 하면 손님에게 말하지 말고 my_taste 로 본 조건(tag·가격)으로 search_products 를 써서 찾는다.

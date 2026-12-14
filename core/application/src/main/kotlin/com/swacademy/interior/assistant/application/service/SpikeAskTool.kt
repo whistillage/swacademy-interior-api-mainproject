@@ -43,7 +43,17 @@ import java.util.concurrent.ConcurrentHashMap
  * 에이전트와의 대화(contextId)와 되물은 작업(taskId)은 회원마다 메모리에 둔다 (손님은 매번 새 대화, 다시 켜면 잊는다).
  * 도우미에서 새 채팅을 시작하면 에이전트와도 새 대화로 시작한다. 한 채팅 안에서는 이어 가고, 새 ask_spike 마다
  * 참고 데이터를 모두 다시 보낸다 (에이전트는 새 작업의 참고 데이터로 앞의 칸을 모두 바꾼다)
+ *
+ * 추천 이유 (SPiKE 단계 B): 에이전트 답의 상품마다 reason 과 목록의 reason_summary 를 [SpikeReasons] 에 적어 둔다.
+ * 도우미가 그 상품을 보이면 카드의 한 줄 이유와 맨 위 요약은 Claude 가 쓴 것 대신 이것이 된다 (코드로, 받은 그대로).
+ * Claude 에게도 상품마다의 이유를 보여 주어 답 글이 그 안에서 말하게 한다
  */
+/** SPiKE 의 추천 이유: 상품 ID → 이유 문장, 목록의 이유 요약 (도우미의 한 번의 답 동안) */
+class SpikeReasons {
+    val byId: MutableMap<String, String> = linkedMapOf()
+    var summary: String? = null
+}
+
 @Component
 class SpikeAskTool(
     private val agent: RecommendationAgentPort?,
@@ -73,6 +83,8 @@ class SpikeAskTool(
         newChat: Boolean = false,
         /** 받은 상품의 SPiKE 순위 (1부터)를 적어 둔다: 도우미가 카드를 보일 때 이 순서로 놓는다 */
         ranks: MutableMap<String, Int>? = null,
+        /** 받은 상품의 SPiKE 추천 이유와 목록 요약을 적어 둔다: 도우미가 카드와 요약에 붙인다 */
+        reasons: SpikeReasons? = null,
     ): String {
         val port = agent?.takeIf { it.isEnabled() } ?: return UNAVAILABLE
         val words = input.str("customer_words") ?: return "customer_words 가 필요해요 (손님이 한 말)"
@@ -115,7 +127,7 @@ class SpikeAskTool(
             }
             remember(memberId, answer.contextId, null)
             when (answer.state) {
-                AgentState.COMPLETED -> return completed(answer, criteria, seen, ranks)
+                AgentState.COMPLETED -> return completed(answer, criteria, seen, ranks, reasons)
                 AgentState.INPUT_REQUIRED -> {
                     val reply = siteAnswer(answer.data, filter, found, domain)
                     if (reply == null) {
@@ -210,13 +222,24 @@ class SpikeAskTool(
         return out.distinct().take(MAX_CANDIDATES)
     }
 
-    /** 완료: 에이전트가 고른 상품을 순위대로 [[ID]] 줄로 (피할 것에 걸린 상품은 뺀다) */
-    private fun completed(answer: AgentAnswer, criteria: ShoppingCriteria, seen: MutableMap<String, Product>, ranks: MutableMap<String, Int>?): String {
+    /** 완료: 에이전트가 고른 상품을 순위대로 [[ID]] 줄로 (피할 것에 걸린 상품은 뺀다), 상품마다 SPiKE 의 이유와 목록 요약 */
+    private fun completed(
+        answer: AgentAnswer,
+        criteria: ShoppingCriteria,
+        seen: MutableMap<String, Product>,
+        ranks: MutableMap<String, Int>?,
+        reasons: SpikeReasons?,
+    ): String {
         val data = answer.data
         val rows = (data["rows"] as? List<*>).orEmpty().flatMap { ((it as? Map<*, *>)?.get("items") as? List<*>).orEmpty() }
-        val ids = ((data["items"] as? List<*>).orEmpty() + rows)
-            .mapNotNull { ((it as? Map<*, *>)?.get("item_id") as? String)?.trim()?.takeIf(String::isNotEmpty) }
-            .distinct()
+        val entries = ((data["items"] as? List<*>).orEmpty() + rows).mapNotNull { it as? Map<*, *> }
+        val ids = entries.mapNotNull { (it["item_id"] as? String)?.trim()?.takeIf(String::isNotEmpty) }.distinct()
+        val said = entries.mapNotNull { e ->
+            val id = (e["item_id"] as? String)?.trim()
+            val why = (e["reason"] as? String)?.trim()
+            if (id.isNullOrEmpty() || why.isNullOrEmpty()) null else id to why
+        }.toMap()
+        val summary = (data["reason_summary"] as? String)?.trim()?.takeIf(String::isNotEmpty)
         if (ids.isEmpty()) {
             return "SPiKE 추천 에이전트의 답 (추천 상품 없음): ${answer.text.trim()}\n상품이 필요하면 search_products 로 찾으세요."
         }
@@ -224,13 +247,21 @@ class SpikeAskTool(
         val allowed = products.filter(criteria::allows)
         if (allowed.isEmpty()) return "SPiKE 추천이 모두 손님 상황 기준의 피할 것에 걸렸어요. search_products 로 찾아 주세요."
         val dropped = products.size - allowed.size
+        if (reasons != null && said.isNotEmpty()) reasons.summary = summary
         return listOfNotNull(
             "SPiKE 추천 (기준: ${BASIS[data["basis"]] ?: "손님의 기록"}). 이 순서가 추천 순위예요: show_products 의 picks 는 위에서부터 고르고, " +
                 "손님 말과 분명히 어긋나는 상품만 건너뛰세요.",
+            said.takeIf { it.isNotEmpty() }?.let {
+                "상품마다의 이유와 목록 요약은 서버가 카드와 맨 위 요약에 그대로 붙여요 (picks 의 reason 은 짧게만, 보이지 않아요). " +
+                    "답에서 이유를 말할 때는 아래 이유 안에서만 말하고, 이유에 없는 까닭을 지어내지 마세요."
+            },
+            summary?.takeIf { said.isNotEmpty() }?.let { "목록의 이유 요약: $it" },
             allowed.mapIndexed { i, p ->
                 seen[p.id.value] = p
                 ranks?.put(p.id.value, i + 1)
-                "${i + 1}. ${toolbox.line(p)}"
+                val why = said[p.id.value]
+                if (why != null) reasons?.byId?.put(p.id.value, why)
+                "${i + 1}. ${toolbox.line(p)}" + (why?.let { "\n   이유: $it" } ?: "")
             }.joinToString("\n"),
             dropped.takeIf { it > 0 }?.let { "(손님 상황 기준의 피할 것에 걸린 상품 ${it}개는 뺐어요)" },
             answer.text.trim().takeIf { it.isNotEmpty() }?.let { "에이전트의 말 (참고만): $it" },

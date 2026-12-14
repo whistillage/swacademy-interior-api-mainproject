@@ -75,7 +75,7 @@ data class PickNote(
 ) {
     fun encode(): String =
         buildList {
-            add(clean(reason))
+            add(clean(reason, MAX_REASON_CHARS))
             pros.map(::clean).filter { it.isNotEmpty() }.take(MAX_PROS).forEach { add("+$it") }
             con?.let(::clean)?.takeIf { it.isNotEmpty() }?.let { add("-$it") }
             rankWhy?.let(::clean)?.takeIf { it.isNotEmpty() }?.let { add("#$it") }
@@ -89,8 +89,10 @@ data class PickNote(
         const val MAX_PROS = 4
         const val MAX_TAGS = 4
         private const val MAX_CHARS = 80
+        /** 한 줄 이유: SPiKE 의 추천 이유(규칙 문장 + 근거 + 상품 구절)가 들어가므로 더 길게 */
+        private const val MAX_REASON_CHARS = 240
 
-        private fun clean(text: String) = text.replace("¦", " ").replace(Regex("""\s+"""), " ").trim().take(MAX_CHARS)
+        private fun clean(text: String, max: Int = MAX_CHARS) = text.replace("¦", " ").replace(Regex("""\s+"""), " ").trim().take(max)
     }
 }
 
